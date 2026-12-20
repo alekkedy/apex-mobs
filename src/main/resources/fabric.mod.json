@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "apexmobs",
+  "version": "${version}",
+  "name": "Apex Mobs",
+  "description": "XP farmında otomatik mob kesme: saat yönü dönüş veya en yakın mob, yedek kılıç, otomatik yemek, oyuncu yaklaşınca durma, mob seçimi, durum satırı.",
+  "authors": [
+    "Alek Uçargönül"
+  ],
+  "license": "All-Rights-Reserved",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "net.apex.apexmobs.ApexMobs"
+    ],
+    "modmenu": [
+      "net.apex.apexmobs.ModMenuIntegration"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "~26.1",
+    "java": ">=25",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}

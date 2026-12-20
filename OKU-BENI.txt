@@ -1,0 +1,17 @@
+APEX MOBS 1.0.0 - Minecraft 26.1.2 (Fabric)
+
+JAR NASIL ALINIR
+1. GitHub kullanıyorsan hiçbir şey kopyalama, Actions jar'ı kendisi derler.
+2. Bilgisayarda: gradlew build
+3. Jar: build/libs/apex-mobs-1.0.0.jar -> .minecraft/mods (Fabric API ve Mod Menu de olsun)
+
+TUŞLAR (Kontroller'den değiştirilebilir)
+J -> başlat / durdur   (elinde kılıç yoksa başlamaz)
+M -> ayar menüsü
+
+OYUNCU LİSTESİ (bunlar yaklaşınca durmaz)
+/apexmobs ekle <isim>   /apexmobs sil <isim>   /apexmobs liste
+Listede olmayan biri yaklaşınca durur, uzaklaşınca 30 sn sonra devam eder
+(ya da ayardan "Oyundan çık" seçilirse çıkar).
+
+Ayarlar config/apexmobs.json dosyasına kaydedilir.
