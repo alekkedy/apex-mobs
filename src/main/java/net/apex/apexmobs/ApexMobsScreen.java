@@ -182,7 +182,7 @@ public class ApexMobsScreen extends Screen {
                 break;
             }
         }
-        return Component.literal(c.sellItems.contains(id) ? "§a" : "§7").append(name);
+        return mark(name, c.sellItems.contains(id));
     }
 
     private Component mobLabel(String id, ApexMobsConfig c) {
@@ -191,8 +191,7 @@ public class ApexMobsScreen extends Screen {
             var key = BuiltInRegistries.ENTITY_TYPE.getKey(t);
             if (key.getNamespace().equals("minecraft") && key.getPath().equals(id)) { name = t.getDescription(); break; }
         }
-        boolean on = c.enabledMobs.contains(id);
-        return Component.literal(on ? "§a" : "§c").append(name);
+        return mark(name, c.enabledMobs.contains(id));
     }
 
     // ---------------- Yardımcılar ----------------
@@ -218,6 +217,13 @@ public class ApexMobsScreen extends Screen {
         if (r < 0.6) return "Az";
         if (r < 0.9) return "Orta (3x3)";
         return "Geniş";
+    }
+
+    /** Açık: yeşil + ✔, kapalı: kırmızı + ✖ (renk görünmese de işaret görünür). */
+    private static Component mark(Component name, boolean on) {
+        return Component.literal(on ? "✔ " : "✖ ")
+                .append(name.copy())
+                .withStyle(on ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.RED);
     }
 
     private static String onOff(boolean b) { return b ? "Açık" : "Kapalı"; }
