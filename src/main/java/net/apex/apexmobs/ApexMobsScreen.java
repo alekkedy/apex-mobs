@@ -43,7 +43,8 @@ public class ApexMobsScreen extends Screen {
     @Override
     protected void init() {
         if (page == 0) initSettings();
-        else initMobs();
+        else if (page == 1) initMobs();
+        else initSell();
     }
 
     // ---------------- Ayarlar sayfası ----------------
@@ -100,10 +101,13 @@ public class ApexMobsScreen extends Screen {
         cycle(rx, y, w, () -> "Ses: " + onOff(c.sound), () -> c.sound = !c.sound);
 
         int by = y0 + gap * 8 + 4;
-        addRenderableWidget(Button.builder(Component.literal("Moblar sayfası >"), b -> goTo(1))
-                .bounds(lx, by, w, 20).build());
+        int bw3 = (w * 2 + 8 - 8) / 3;
+        addRenderableWidget(Button.builder(Component.literal("Moblar >"), b -> goTo(1))
+                .bounds(lx, by, bw3, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Satış >"), b -> goTo(2))
+                .bounds(lx + bw3 + 4, by, bw3, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Bitti"), b -> onClose())
-                .bounds(rx, by, w, 20).build());
+                .bounds(lx + (bw3 + 4) * 2, by, bw3, 20).build());
     }
 
     // ---------------- Moblar sayfası ----------------
@@ -137,6 +141,48 @@ public class ApexMobsScreen extends Screen {
         }).bounds(bx + (bw + 4) * 2, by, bw, 20).build());
         addRenderableWidget(Button.builder(Component.literal("< Ayarlar"), b -> goTo(0))
                 .bounds(bx + (bw + 4) * 3, by, bw, 20).build());
+    }
+
+    // ---------------- Satış sayfası ----------------
+    private void initSell() {
+        ApexMobsConfig c = ApexMobsConfig.get();
+        cycle(width / 2 - 155, 24, 150, () -> "Otomatik satış: " + onOff(c.autoSell), () -> c.autoSell = !c.autoSell);
+        addRenderableWidget(Button.builder(Component.literal("Komut: /" + c.sellCommand), b -> {})
+                .bounds(width / 2 + 5, 24, 150, 20).build()).active = false;
+
+        java.util.List<String> items = new java.util.ArrayList<>(ApexMobsConfig.SELL_CANDIDATES);
+        for (String id : c.sellItems) if (!items.contains(id)) items.add(id); // /apexmobs sat ekle ile eklenenler
+        int cols = 4, w = 104, h = 16, gapY = 18, gapX = 4;
+        int total = cols * w + (cols - 1) * gapX;
+        int x0 = width / 2 - total / 2, y0 = 50;
+        int max = Math.min(items.size(), 36);
+        for (int i = 0; i < max; i++) {
+            String id = items.get(i);
+            addRenderableWidget(Button.builder(itemLabel(id, c), b -> {
+                if (!c.sellItems.remove(id)) c.sellItems.add(id);
+                b.setMessage(itemLabel(id, c));
+            }).bounds(x0 + (i % cols) * (w + gapX), y0 + (i / cols) * gapY, w, h).build());
+        }
+        int by = y0 + ((max + cols - 1) / cols) * gapY + 6;
+        addRenderableWidget(Button.builder(Component.literal("Hiçbirini satma"), b -> { c.sellItems.clear(); goTo(2); })
+                .bounds(width / 2 - 155, by, 100, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Varsayılan"), b -> {
+            c.sellItems = new java.util.HashSet<>(ApexMobsConfig.DEFAULT_SELL); goTo(2);
+        }).bounds(width / 2 - 50, by, 100, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("< Ayarlar"), b -> goTo(0))
+                .bounds(width / 2 + 55, by, 100, 20).build());
+    }
+
+    private Component itemLabel(String id, ApexMobsConfig c) {
+        Component name = Component.literal(id);
+        for (net.minecraft.world.item.Item it : BuiltInRegistries.ITEM) {
+            var key = BuiltInRegistries.ITEM.getKey(it);
+            if (key.getNamespace().equals("minecraft") && key.getPath().equals(id)) {
+                name = new net.minecraft.world.item.ItemStack(it).getHoverName();
+                break;
+            }
+        }
+        return Component.literal(c.sellItems.contains(id) ? "§a" : "§7").append(name);
     }
 
     private Component mobLabel(String id, ApexMobsConfig c) {
@@ -179,9 +225,13 @@ public class ApexMobsScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
         super.extractRenderState(g, mouseX, mouseY, delta);
-        String t = page == 0 ? "Apex Mobs — Ayarlar" : "Apex Mobs — Moblar ("
-                + ApexMobsConfig.get().enabledMobs.size() + "/" + ApexMobsConfig.ALL_MOBS.size() + ")";
+        String t = page == 0 ? "Apex Mobs — Ayarlar"
+                : page == 1 ? "Apex Mobs — Moblar (" + ApexMobsConfig.get().enabledMobs.size() + "/" + ApexMobsConfig.ALL_MOBS.size() + ")"
+                : "Apex Mobs — Satış (yeşil olanlar envanter dolunca satılır)";
         g.centeredText(font, t, width / 2, 10, 0xFFFFFFFF);
+        if (page == 2) {
+            g.centeredText(font, "Listede olmayan item için: eline al, /apexmobs sat ekle yaz", width / 2, height - 12, 0xFFAAAAAA);
+        }
         if (page == 0) {
             g.centeredText(font, "J: başlat/durdur   M: bu menü   /apexmobs ekle <isim>: oyuncu listesi",
                     width / 2, height - 12, 0xFFAAAAAA);

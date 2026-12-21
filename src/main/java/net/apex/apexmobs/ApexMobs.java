@@ -18,6 +18,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class ApexMobs implements ClientModInitializer {
+    private static int sellHeld(boolean add, net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource src) {
+        var p = Minecraft.getInstance().player;
+        if (p == null) return 0;
+        var stack = p.getMainHandItem();
+        if (stack.isEmpty()) { src.sendFeedback(Component.literal("Eline bir item al.")); return 0; }
+        String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        ApexMobsConfig c = ApexMobsConfig.get();
+        if (add) c.sellItems.add(id); else c.sellItems.remove(id);
+        ApexMobsConfig.save();
+        src.sendFeedback(Component.literal(stack.getHoverName().getString() + (add ? " satış listesine eklendi." : " satış listesinden çıkarıldı.")));
+        return 1;
+    }
+
     public static final String MOD_ID = "apexmobs";
     public static final Logger LOGGER = LoggerFactory.getLogger("Apex Mobs");
 
@@ -55,6 +68,7 @@ public class ApexMobs implements ClientModInitializer {
                 case RUNNING -> "§aÇalışıyor";
                 case PAUSED_PLAYER -> "§6Bekliyor (" + f.getStatusNote() + ")";
                 case WAITING -> "§eBekliyor (" + f.getStatusNote() + ")";
+                case SELLING -> "§bSatılıyor";
                 default -> "§cKapalı";
             };
             g.text(mc.font, "Apex Mobs: " + state, 4, 4, 0xFFFFFFFF);
@@ -70,6 +84,9 @@ public class ApexMobs implements ClientModInitializer {
                                     list.isEmpty() ? "Listen boş." : "Liste: " + String.join(", ", list)));
                             return 1;
                         }))
+                        .then(ClientCommands.literal("sat")
+                                .then(ClientCommands.literal("ekle").executes(ctx -> sellHeld(true, ctx.getSource())))
+                                .then(ClientCommands.literal("sil").executes(ctx -> sellHeld(false, ctx.getSource()))))
                         .then(ClientCommands.literal("ekle")
                                 .then(ClientCommands.argument("isim", StringArgumentType.word()).executes(ctx -> {
                                     String n = StringArgumentType.getString(ctx, "isim");

@@ -15,7 +15,12 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.food.FoodProperties;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -32,7 +37,7 @@ public class MobFarmer {
             Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE, Items.SPIDER_EYE,
             Items.PUFFERFISH, Items.SUSPICIOUS_STEW);
 
-    public enum State { OFF, RUNNING, PAUSED_PLAYER, WAITING }
+    public enum State { OFF, RUNNING, PAUSED_PLAYER, WAITING, SELLING }
 
     private final Random random = new Random();
     private State state = State.OFF;
@@ -125,6 +130,9 @@ public class MobFarmer {
 
         if (p.isDeadOrDying()) { stop(mc, "Öldün, Apex Mobs durdu.", true); return; }
 
+        // Satış sürüyorsa onu yürüt
+        if (state == State.SELLING) { tickSelling(mc, p, cfg); return; }
+
         // Ekran açıksa ya da izleyicideysen bekle
         if (mc.screen != null || p.isSpectator()) {
             releaseKeys(mc);
@@ -178,8 +186,9 @@ public class MobFarmer {
         if (cfg.mobKillTarget > 0 && kills >= cfg.mobKillTarget) {
             stop(mc, cfg.mobKillTarget + " mob öldürüldü, Apex Mobs durdu.", false); return;
         }
-        if (cfg.stopWhenInventoryFull && inventoryFull(p)) {
-            stop(mc, "Envanter doldu, Apex Mobs durdu.", false); return;
+        if (inventoryFull(p)) {
+            if (cfg.autoSell && tick >= sellCooldownUntil && hasSellable(p, cfg)) { startSelling(mc, p, cfg); return; }
+            if (cfg.stopWhenInventoryFull) { stop(mc, "Envanter doldu, Apex Mobs durdu.", false); return; }
         }
 
         if (handleEating(mc, p, cfg)) return;
@@ -692,5 +701,85 @@ public class MobFarmer {
 
     private void msg(LocalPlayer p, Component c) {
         Minecraft.getInstance().gui.getChat().addClientSystemMessage(c);
+    }
+
+    // ================= Otomatik satış =================
+    private enum SellPhase { WAIT_MENU, MOVING, CLOSING }
+    private SellPhase sellPhase;
+    private long sellPhaseStart = 0, nextSellAction = 0, sellCooldownUntil = 0;
+    private int soldStacks = 0;
+    private int totalSold = 0;
+
+    public int getTotalSold() { return totalSold; }
+
+    private boolean isSellable(ItemStack s, ApexMobsConfig cfg) {
+        if (s.isEmpty()) return false;
+        String id = BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+        return cfg.sellItems.contains(id);
+    }
+
+    private boolean hasSellable(LocalPlayer p, ApexMobsConfig cfg) {
+        for (int i = 0; i < 36; i++) if (i != swordSlot && isSellable(p.getInventory().getItem(i), cfg)) return true;
+        return false;
+    }
+
+    private void startSelling(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
+        releaseKeys(mc);
+        if (eating) { p.getInventory().setSelectedSlot(swordSlot); eating = false; }
+        lockedTarget = null;
+        state = State.SELLING;
+        statusNote = "Satılıyor";
+        sellPhase = SellPhase.WAIT_MENU;
+        sellPhaseStart = tick;
+        soldStacks = 0;
+        p.connection.sendCommand(cfg.sellCommand);
+    }
+
+    private void endSelling(Minecraft mc, LocalPlayer p, String note) {
+        state = State.RUNNING;
+        statusNote = "";
+        sellCooldownUntil = tick + 200; // 10 sn içinde tekrar deneme
+        if (note != null) msg(p, Component.literal(note).withStyle(ChatFormatting.AQUA));
+    }
+
+    private void tickSelling(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
+        AbstractContainerMenu menu = null;
+        if (mc.screen instanceof AbstractContainerScreen<?> cs && !(mc.screen instanceof InventoryScreen)) {
+            menu = cs.getMenu();
+        }
+
+        switch (sellPhase) {
+            case WAIT_MENU -> {
+                if (menu != null) {
+                    sellPhase = SellPhase.MOVING;
+                    nextSellAction = tick + 6 + random.nextInt(10); // menüye bakıp başla
+                } else if (tick - sellPhaseStart > 100) {
+                    endSelling(mc, p, "Apex Mobs: /" + cfg.sellCommand + " menüsü açılmadı.");
+                    sellCooldownUntil = tick + 1200; // 1 dk bekle
+                }
+            }
+            case MOVING -> {
+                if (menu == null) { endSelling(mc, p, null); return; } // menü kapandı
+                if (tick < nextSellAction) return;
+                for (int i = 0; i < menu.slots.size(); i++) {
+                    Slot slot = menu.slots.get(i);
+                    if (!(slot.container instanceof Inventory)) continue;
+                    if (slot.getContainerSlot() == swordSlot) continue; // kılıca dokunma
+                    if (!isSellable(slot.getItem(), cfg)) continue;
+                    mc.gameMode.handleContainerInput(menu.containerId, i, 0, ContainerInput.QUICK_MOVE, p);
+                    soldStacks++;
+                    nextSellAction = tick + 2 + random.nextInt(5); // insan gibi tek tek
+                    return;
+                }
+                sellPhase = SellPhase.CLOSING;
+                nextSellAction = tick + 8 + random.nextInt(15);
+            }
+            case CLOSING -> {
+                if (tick < nextSellAction) return;
+                if (mc.screen != null) mc.screen.onClose(); // ESC gibi kapat, satış olur
+                totalSold += soldStacks;
+                endSelling(mc, p, "Apex Mobs: " + soldStacks + " yığın satışa konuldu.");
+            }
+        }
     }
 }

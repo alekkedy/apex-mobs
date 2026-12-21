@@ -23,6 +23,16 @@ public class ApexMobsConfig {
             "pillager", "vindicator", "evoker", "ravager", "vex", "shulker", "hoglin",
             "zoglin", "warden", "breeze", "wither", "ender_dragon");
 
+    /** Satış sayfasında hazır gelen moblardan düşen itemler (minecraft id). */
+    public static final List<String> SELL_CANDIDATES = List.of(
+            "rotten_flesh", "bone", "arrow", "string", "spider_eye", "gunpowder", "ender_pearl",
+            "blaze_rod", "gold_nugget", "gold_ingot", "slime_ball", "magma_cream", "ghast_tear",
+            "coal", "phantom_membrane", "prismarine_shard", "prismarine_crystals", "emerald",
+            "iron_ingot", "redstone", "glowstone_dust", "sugar", "glass_bottle", "stick",
+            "wither_skeleton_skull", "bow", "stone_sword", "golden_sword", "carrot", "potato");
+
+    public static final Set<String> DEFAULT_SELL = Set.of("rotten_flesh", "bone", "arrow", "string", "gunpowder");
+
     public static final Set<String> DEFAULT_OFF = Set.of("spider", "cave_spider", "zombified_piglin", "enderman");
 
     public enum RotationMode { CLOCKWISE, NEAREST }
@@ -52,6 +62,11 @@ public class ApexMobsConfig {
 
     // Durma hedefleri
     public boolean stopWhenInventoryFull = false;
+
+    // Otomatik satış (/sat menüsü)
+    public boolean autoSell = false;
+    public String sellCommand = "sat";
+    public Set<String> sellItems = new HashSet<>(DEFAULT_SELL);
     public int xpLevelTarget = 0;                // 0 = kapalı
     public int mobKillTarget = 0;                // 0 = kapalı
 
@@ -109,6 +124,10 @@ public class ApexMobsConfig {
         if (playerAction == null) playerAction = PlayerAction.PAUSE;
         if (friends == null) friends = new ArrayList<>();
         if (enabledMobs == null) resetMobs();
+        if (sellItems == null) sellItems = new HashSet<>(DEFAULT_SELL);
+        if (sellCommand == null || sellCommand.isBlank()) sellCommand = "sat";
+        sellCommand = sellCommand.trim();
+        if (sellCommand.startsWith("/")) sellCommand = sellCommand.substring(1);
         if (hitIntervalIndex < 0 || hitIntervalIndex >= ApexMobsScreen.INTERVALS.length) hitIntervalIndex = 1;
     }
 }
