@@ -313,6 +313,11 @@ public class MobFarmer {
     private float maxYawSpeed = 6f, maxPitchSpeed = 4f;
     private long nextSpeedChange = 0;
 
+    // Doğallık: yavaş kayan el titremesi, geç tepki, hedefi geçip düzeltme
+    private float driftYaw = 0, driftPitch = 0, driftVY = 0, driftVP = 0;
+    private long reactUntil = 0;
+    private float overshootYaw = 0;
+
     // Havadaki moblar: ne zamandan beri havada
     private final Map<Integer, Long> airborneSince = new HashMap<>();
 
@@ -325,10 +330,18 @@ public class MobFarmer {
         }
         float wantYaw = Mth.clamp(dYaw * 0.22f, -maxYawSpeed * speedMul, maxYawSpeed * speedMul);
         float wantPitch = Mth.clamp(dPitch * 0.2f, -maxPitchSpeed * speedMul, maxPitchSpeed * speedMul);
-        yawVel += (wantYaw - yawVel) * 0.3f;
-        pitchVel += (wantPitch - pitchVel) * 0.3f;
-        p.setYRot(p.getYRot() + yawVel + noise(0.12f));
-        p.setXRot(Mth.clamp(p.getXRot() + pitchVel + noise(0.08f), -60f, 70f));
+        float accel = 0.18f + random.nextFloat() * 0.1f;
+        yawVel += (wantYaw - yawVel) * accel;
+        pitchVel += (wantPitch - pitchVel) * accel;
+
+        // el titremesi: her tick değil, yavaşça kayan küçük sapma
+        driftVY = driftVY * 0.9f + noise(0.03f);
+        driftVP = driftVP * 0.9f + noise(0.02f);
+        driftYaw = Mth.clamp(driftYaw + driftVY, -1.5f, 1.5f) * 0.98f;
+        driftPitch = Mth.clamp(driftPitch + driftVP, -1.0f, 1.0f) * 0.98f;
+
+        p.setYRot(p.getYRot() + yawVel + driftVY);
+        p.setXRot(Mth.clamp(p.getXRot() + pitchVel + driftVP, -60f, 70f));
     }
 
     private void updateAirborne(Minecraft mc) {
@@ -399,8 +412,12 @@ public class MobFarmer {
 
     private void lock(Entity e) {
         lockedTarget = e;
-        aimOffsetYaw = noise(7f);
-        aimOffsetPitch = noise(5f);
+        aimOffsetYaw = noise(6f);
+        aimOffsetPitch = noise(4f) + 2f; // çoğu kişi gövdenin biraz üstüne nişan alır
+        reactUntil = tick + 3 + random.nextInt(7); // 150-450 ms tepki süresi
+        float d = Mth.wrapDegrees(anglesTo(Minecraft.getInstance().player, e)[0] - Minecraft.getInstance().player.getYRot());
+        overshootYaw = Math.abs(d) > 30f && random.nextFloat() < 0.7f
+                ? Math.signum(d) * (2f + random.nextFloat() * 6f) : 0f;
     }
 
     private Entity closest(LocalPlayer p, List<Entity> list) {
@@ -433,11 +450,16 @@ public class MobFarmer {
 
     /** Bakışı hedefe doğru çevirir (biraz titrek); yeterince bakıyorsa true. */
     private boolean aimAt(LocalPlayer p, Entity target, float speed) {
+        if (tick < reactUntil) { // henüz fark etmedi: önceki hareket yavaşça sönsün
+            turn(p, yawVel * 2f, pitchVel * 2f, 0.4f);
+            return false;
+        }
         float[] want = anglesTo(p, target);
-        float dYaw = Mth.wrapDegrees(want[0] + aimOffsetYaw - p.getYRot());
+        float dYaw = Mth.wrapDegrees(want[0] + aimOffsetYaw + overshootYaw - p.getYRot());
         float dPitch = want[1] + aimOffsetPitch - p.getXRot();
+        if (Math.abs(dYaw) < 4f) overshootYaw *= 0.75f; // hedefi geçti, geri düzelt
         turn(p, dYaw, dPitch, speed);
-        return Math.abs(dYaw) < 14f && Math.abs(dPitch) < 14f;
+        return Math.abs(dYaw - overshootYaw) < 12f && Math.abs(dPitch) < 12f;
     }
 
     private void attack(Minecraft mc, LocalPlayer p, Entity target) {
@@ -501,9 +523,13 @@ public class MobFarmer {
         if (tick < sneakUntil) { mc.options.keyShift.setDown(true); return; }
         mc.options.keyShift.setDown(false);
         if (tick < nextSneakTick) return;
-        float chance = fighting ? 0.6f : 0.25f;
-        if (random.nextFloat() < chance) sneakUntil = tick + 8 + random.nextInt(45);
-        nextSneakTick = tick + 60 + random.nextInt(160);
+        float chance = fighting ? 0.45f : 0.15f;
+        if (random.nextFloat() < chance) {
+            sneakUntil = random.nextFloat() < 0.3f
+                    ? tick + 2 + random.nextInt(4)      // kısa shift dokunuşu
+                    : tick + 15 + random.nextInt(50);   // bir süre eğil
+        }
+        nextSneakTick = tick + 80 + random.nextInt(260);
     }
 
     private float noise(float amount) {
@@ -540,6 +566,7 @@ public class MobFarmer {
         mc.options.keyUse.setDown(false);
         releaseMovement(mc);
         mc.options.keyShift.setDown(false);
+        mc.options.keyJump.setDown(false);
         walkTarget = null;
     }
 
@@ -555,6 +582,9 @@ public class MobFarmer {
         double[] d = ApexMobsScreen.WALK_DELAYS;
         nextWalkTick = tick + Math.round((d[0] + random.nextDouble() * (d[1] - d[0])) * 20);
     }
+
+    private int walkStopAt = -1;
+    private int jumpTicks = 0;
 
     /** Ara sıra boş bir noktaya gezin. */
     private void handleWalking(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
@@ -572,6 +602,23 @@ public class MobFarmer {
             }
             walkTicks = 0;
             if (walkTarget == null) { scheduleWalk(); return; }
+            if (lockedTarget == null && random.nextFloat() < 0.35f) {
+                // yürüdüğü yöne dön
+                idleYaw = (float) Math.toDegrees(Math.atan2(walkTarget.z - p.getZ(), walkTarget.x - p.getX())) - 90f;
+                idlePitch = 8f + random.nextFloat() * 15f;
+                idleSpeed = 0.4f;
+                nextIdleLookTick = tick + 25 + random.nextInt(25);
+            }
+            walkStopAt = random.nextFloat() < 0.15f ? 6 + random.nextInt(8) : -1; // yarıda dur
+            if (lockedTarget == null && random.nextFloat() < 0.06f) jumpTicks = 2; // nadiren zıpla
+        }
+        if (jumpTicks > 0) { mc.options.keyJump.setDown(true); jumpTicks--; }
+        else mc.options.keyJump.setDown(false);
+        if (walkStopAt > 0 && walkTicks >= walkStopAt) {
+            stopWalk(mc);
+            walkTarget = null;
+            scheduleWalk();
+            return;
         }
         if (stepTowards(mc, p, walkTarget, 50)) {
             walkTarget = null;
