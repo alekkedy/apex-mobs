@@ -11,6 +11,8 @@ import java.util.function.Supplier;
 
 public class ApexMobsScreen extends Screen {
     /** Vuruş aralıkları (saniye, min-max). */
+    public static final double[] WALK_DELAYS = {4.0, 12.0};
+    private static final double[] WALK = {0, 0.5, 0.7, 1.0};
     public static final double[][] INTERVALS = {{1.0, 2.0}, {2.0, 3.0}, {2.5, 4.0}, {3.0, 5.0}};
 
     private static final int[] THRESHOLDS = {5, 10, 20, 30};
@@ -71,7 +73,7 @@ public class ApexMobsScreen extends Screen {
         cycle(lx, y, w, () -> "Yemek: " + (c.eatHunger == 0 ? "Kapalı" : "açlık < " + c.eatHunger),
                 () -> c.eatHunger = next(HUNGER, c.eatHunger));
         y += gap;
-        cycle(lx, y, w, () -> "Ses: " + onOff(c.sound), () -> c.sound = !c.sound);
+        cycle(lx, y, w, () -> "Yürüme: " + walkLabel(c.walkRadius), () -> c.walkRadius = nextD(WALK, c.walkRadius));
 
         y = y0;
         cycle(rx, y, w, () -> "Yakında oyuncu: " + (c.playerRadius == 0 ? "Kapalı" : c.playerRadius + " blok"),
@@ -95,11 +97,13 @@ public class ApexMobsScreen extends Screen {
         y += gap;
         cycle(rx, y, w, () -> "Ekran yazısı: " + onOff(c.hud), () -> c.hud = !c.hud);
         y += gap;
-        addRenderableWidget(Button.builder(Component.literal("Moblar sayfası >"), b -> goTo(1))
-                .bounds(rx, y, w, 20).build());
+        cycle(rx, y, w, () -> "Ses: " + onOff(c.sound), () -> c.sound = !c.sound);
 
+        int by = y0 + gap * 8 + 4;
+        addRenderableWidget(Button.builder(Component.literal("Moblar sayfası >"), b -> goTo(1))
+                .bounds(lx, by, w, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Bitti"), b -> onClose())
-                .bounds(width / 2 - 100, y0 + gap * 8 + 4, 200, 20).build());
+                .bounds(rx, by, w, 20).build());
     }
 
     // ---------------- Moblar sayfası ----------------
@@ -156,6 +160,18 @@ public class ApexMobsScreen extends Screen {
     private static int next(int[] values, int current) {
         for (int i = 0; i < values.length; i++) if (values[i] == current) return values[(i + 1) % values.length];
         return values[0];
+    }
+
+    private static double nextD(double[] values, double current) {
+        for (int i = 0; i < values.length; i++) if (Math.abs(values[i] - current) < 0.01) return values[(i + 1) % values.length];
+        return values[0];
+    }
+
+    private static String walkLabel(double r) {
+        if (r <= 0) return "Kapalı";
+        if (r < 0.6) return "Az";
+        if (r < 0.9) return "Orta (3x3)";
+        return "Geniş";
     }
 
     private static String onOff(boolean b) { return b ? "Açık" : "Kapalı"; }

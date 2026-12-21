@@ -49,6 +49,12 @@ public class MobFarmer {
     private long resumeTick = 0;
     private long lastWarnTick = -10000;
 
+    // Yürüme
+    private Vec3 anchor = null;
+    private Vec3 walkTarget = null;
+    private long nextWalkTick = 0;
+    private int walkTicks = 0;
+
     private int startLevel = 0;
     private int kills = 0;
     private int hits = 0;
@@ -83,6 +89,9 @@ public class MobFarmer {
         hitEntities.clear();
         lockedTarget = null;
         eating = false;
+        anchor = new Vec3(Math.floor(p.getX()) + 0.5, p.getY(), Math.floor(p.getZ()) + 0.5);
+        walkTarget = null;
+        scheduleWalk();
         scheduleAttack();
         msg(p, Component.literal("Apex Mobs başladı.").withStyle(ChatFormatting.GREEN));
     }
@@ -175,6 +184,7 @@ public class MobFarmer {
         if (handleEating(mc, p, cfg)) return;
         if (!handleSword(mc, p, cfg)) return;
 
+        handleWalking(mc, p, cfg);
         if (cfg.rotationMode == ApexMobsConfig.RotationMode.CLOCKWISE) clockwise(mc, p, cfg);
         else nearest(mc, p, cfg);
     }
@@ -240,6 +250,7 @@ public class MobFarmer {
     private boolean handleEating(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
         var inv = p.getInventory();
         if (eating) {
+            releaseMovement(mc);
             eatTicks++;
             mc.options.keyUse.setDown(true);
             if ((eatTicks > 5 && !p.isUsingItem()) || eatTicks > 80) {
@@ -323,14 +334,7 @@ public class MobFarmer {
             return;
         }
 
-        float[] want = anglesTo(p, lockedTarget);
-        float dYaw = Mth.wrapDegrees(want[0] + aimOffsetYaw - p.getYRot());
-        float dPitch = want[1] + aimOffsetPitch - p.getXRot();
-        float speed = 0.18f + random.nextFloat() * 0.15f;
-        p.setYRot(p.getYRot() + dYaw * speed);
-        p.setXRot(Mth.clamp(p.getXRot() + dPitch * speed, -90f, 90f));
-
-        if (Math.abs(dYaw) < 12f && Math.abs(dPitch) < 12f) attack(mc, p, lockedTarget);
+        if (aimAt(p, lockedTarget, 0.18f + random.nextFloat() * 0.15f)) attack(mc, p, lockedTarget);
     }
 
     // ================= Dönüş: en yakın (dönmeden) =================
@@ -342,7 +346,23 @@ public class MobFarmer {
             double d = p.distanceToSqr(e);
             if (d < bestD) { bestD = d; best = e; }
         }
-        if (best != null) attack(mc, p, best);
+        if (best == null) return;
+        if (best != lockedTarget) {
+            lockedTarget = best;
+            aimOffsetYaw = (random.nextFloat() - 0.5f) * 6f;
+            aimOffsetPitch = (random.nextFloat() - 0.5f) * 4f;
+        }
+        if (aimAt(p, best, 0.35f + random.nextFloat() * 0.2f)) attack(mc, p, best);
+    }
+
+    /** Bakışı hedefe doğru çevirir; yeterince bakıyorsa true. */
+    private boolean aimAt(LocalPlayer p, Entity target, float speed) {
+        float[] want = anglesTo(p, target);
+        float dYaw = Mth.wrapDegrees(want[0] + aimOffsetYaw - p.getYRot());
+        float dPitch = want[1] + aimOffsetPitch - p.getXRot();
+        p.setYRot(p.getYRot() + dYaw * speed);
+        p.setXRot(Mth.clamp(p.getXRot() + dPitch * speed, -90f, 90f));
+        return Math.abs(dYaw) < 12f && Math.abs(dPitch) < 12f;
     }
 
     private void attack(Minecraft mc, LocalPlayer p, Entity target) {
@@ -393,6 +413,60 @@ public class MobFarmer {
 
     private void releaseKeys(Minecraft mc) {
         mc.options.keyUse.setDown(false);
+        releaseMovement(mc);
+        walkTarget = null;
+    }
+
+    private void releaseMovement(Minecraft mc) {
+        mc.options.keyUp.setDown(false);
+        mc.options.keyDown.setDown(false);
+        mc.options.keyLeft.setDown(false);
+        mc.options.keyRight.setDown(false);
+    }
+
+    // ================= Yürüme =================
+    private static final double[][] SPOTS = {
+            {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+
+    private void scheduleWalk() {
+        double[] d = ApexMobsScreen.WALK_DELAYS;
+        nextWalkTick = tick + Math.round((d[0] + random.nextDouble() * (d[1] - d[0])) * 20);
+    }
+
+    private void handleWalking(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
+        if (cfg.walkRadius <= 0 || anchor == null) { releaseMovement(mc); return; }
+
+        if (walkTarget == null) {
+            if (tick < nextWalkTick) return;
+            // ortaya, kenarlara ya da köşelere; ortaya biraz daha sık
+            double[] spot = random.nextFloat() < 0.3f ? SPOTS[0] : SPOTS[1 + random.nextInt(SPOTS.length - 1)];
+            double r = cfg.walkRadius;
+            double jitter = 0.15;
+            walkTarget = new Vec3(
+                    anchor.x + spot[0] * r + (random.nextDouble() - 0.5) * jitter,
+                    anchor.y,
+                    anchor.z + spot[1] * r + (random.nextDouble() - 0.5) * jitter);
+            walkTicks = 0;
+        }
+
+        double dx = walkTarget.x - p.getX();
+        double dz = walkTarget.z - p.getZ();
+        walkTicks++;
+        if (dx * dx + dz * dz < 0.15 * 0.15 || walkTicks > 50) {
+            releaseMovement(mc);
+            walkTarget = null;
+            scheduleWalk();
+            return;
+        }
+
+        // dünya yönünü oyuncunun bakışına göre ileri/geri/sol/sağ tuşlarına çevir
+        double yaw = Math.toRadians(p.getYRot());
+        double fwd = dx * -Math.sin(yaw) + dz * Math.cos(yaw);
+        double left = dx * Math.cos(yaw) + dz * Math.sin(yaw);
+        mc.options.keyUp.setDown(fwd > 0.08);
+        mc.options.keyDown.setDown(fwd < -0.08);
+        mc.options.keyLeft.setDown(left > 0.08);
+        mc.options.keyRight.setDown(left < -0.08);
     }
 
     private void ping(Minecraft mc) {

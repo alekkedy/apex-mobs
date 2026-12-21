@@ -33,6 +33,9 @@ public class ApexMobsConfig {
     public boolean skipAirborne = true;
     public int hitIntervalIndex = 1;             // ApexMobsScreen.INTERVALS içinden
 
+    // Yürüme (blok, ortadan kenara; 0 = kapalı)
+    public double walkRadius = 0.7;
+
     // Kılıç
     public int swordThreshold = 10;              // yüzde
     public boolean hitUntilBreak = false;
