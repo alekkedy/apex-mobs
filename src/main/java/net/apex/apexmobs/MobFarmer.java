@@ -598,4 +598,14 @@ public class MobFarmer {
         releaseMovement(mc);
         walkTicks = 0;
     }
+
+    private void ping(Minecraft mc) {
+        if (ApexMobsConfig.get().sound) {
+            mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.2f, 0.6f));
+        }
+    }
+
+    private void msg(LocalPlayer p, Component c) {
+        Minecraft.getInstance().gui.getChat().addClientSystemMessage(c);
+    }
 }
