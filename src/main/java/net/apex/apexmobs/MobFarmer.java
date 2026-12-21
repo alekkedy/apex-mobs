@@ -308,7 +308,45 @@ public class MobFarmer {
     private long sneakUntil = 0, nextSneakTick = 0;
     private boolean chasing = false;
 
+    // Yumuşak dönüş (derece/tick hız, hızlanıp yavaşlar)
+    private float yawVel = 0, pitchVel = 0;
+    private float maxYawSpeed = 6f, maxPitchSpeed = 4f;
+    private long nextSpeedChange = 0;
+
+    // Havadaki moblar: ne zamandan beri havada
+    private final Map<Integer, Long> airborneSince = new HashMap<>();
+
+    /** İnsan gibi dön: hedefe göre hız ayarla, hızlanıp yavaşla, bir anda zıplama. */
+    private void turn(LocalPlayer p, float dYaw, float dPitch, float speedMul) {
+        if (tick >= nextSpeedChange) { // her kişinin hızı sabit değildir
+            maxYawSpeed = 4.5f + random.nextFloat() * 4f;
+            maxPitchSpeed = 2.5f + random.nextFloat() * 2.5f;
+            nextSpeedChange = tick + 20 + random.nextInt(60);
+        }
+        float wantYaw = Mth.clamp(dYaw * 0.22f, -maxYawSpeed * speedMul, maxYawSpeed * speedMul);
+        float wantPitch = Mth.clamp(dPitch * 0.2f, -maxPitchSpeed * speedMul, maxPitchSpeed * speedMul);
+        yawVel += (wantYaw - yawVel) * 0.3f;
+        pitchVel += (wantPitch - pitchVel) * 0.3f;
+        p.setYRot(p.getYRot() + yawVel + noise(0.12f));
+        p.setXRot(Mth.clamp(p.getXRot() + pitchVel + noise(0.08f), -60f, 70f));
+    }
+
+    private void updateAirborne(Minecraft mc) {
+        airborneSince.keySet().removeIf(id -> {
+            Entity e = mc.level.getEntity(id);
+            return e == null || e.onGround() || e.isInWater();
+        });
+    }
+
+    /** Havada mı? (Takılı kalan moblar için: 'Havadakileri atla' kapalıysa 3 sn sonra sayılmaz.) */
+    private boolean isAirborne(Entity e, ApexMobsConfig cfg) {
+        if (e.onGround() || e.isInWater()) return false;
+        long since = airborneSince.computeIfAbsent(e.getId(), k -> tick);
+        return cfg.skipAirborne || tick - since < 60;
+    }
+
     private void behave(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
+        updateAirborne(mc);
         if (lockedTarget != null && !validTarget(p, lockedTarget, cfg, REACH)) lockedTarget = null;
 
         List<Entity> nearby = new ArrayList<>();
@@ -332,7 +370,7 @@ public class MobFarmer {
         // Mob var ama menzilde değil: yanına yürü
         if (reachable.isEmpty()) {
             Entity closest = closest(p, nearby);
-            aimAt(p, closest, 0.06f + random.nextFloat() * 0.06f);
+            aimAt(p, closest, 0.5f);
             if (!chase(mc, p, cfg, closest)) handleWalking(mc, p, cfg);
             return;
         }
@@ -343,8 +381,7 @@ public class MobFarmer {
         if (cfg.rotationMode == ApexMobsConfig.RotationMode.CLOCKWISE) {
             if (lockedTarget == null) {
                 // saat yönünde dön, önüne gelen mobu kilitle
-                p.setYRot(p.getYRot() + 1.6f + random.nextFloat() * 1.8f);
-                p.setXRot(p.getXRot() + (12f - p.getXRot()) * 0.08f + noise(0.4f));
+                turn(p, 25f + noise(8f), 14f - p.getXRot(), 0.45f);
                 for (Entity e : reachable) {
                     float[] want = anglesTo(p, e);
                     if (Math.abs(Mth.wrapDegrees(want[0] - p.getYRot())) < 25f) { lock(e); break; }
@@ -356,9 +393,7 @@ public class MobFarmer {
             if (best != lockedTarget) lock(best);
         }
 
-        float speed = cfg.rotationMode == ApexMobsConfig.RotationMode.CLOCKWISE
-                ? 0.16f + random.nextFloat() * 0.16f
-                : 0.28f + random.nextFloat() * 0.22f;
+        float speed = cfg.rotationMode == ApexMobsConfig.RotationMode.CLOCKWISE ? 0.75f : 1.0f;
         if (aimAt(p, lockedTarget, speed)) attack(mc, p, lockedTarget);
     }
 
@@ -385,9 +420,9 @@ public class MobFarmer {
         if (!cfg.enabledMobs.contains(id)) return false;
         Long hit = hitEntities.get(e.getId());
         if (hit != null && (tick - hit < HIT_IGNORE_TICKS || !e.onGround())) return false; // vurulup uçan mobu bırak
-        if (cfg.skipAirborne && !e.onGround() && !e.isInWater()) return false;
+        if (isAirborne(e, cfg)) return false; // havadakine bakma, inince vur
         if (!inReach(p, e, range)) return false;
-        if (anglesTo(p, e)[1] < -45f) return false; // çok yukarıdakine bakma
+        if (anglesTo(p, e)[1] < -35f) return false; // çok yukarıdakine bakma
         return p.hasLineOfSight(e); // duvar arkası yok
     }
 
@@ -401,8 +436,7 @@ public class MobFarmer {
         float[] want = anglesTo(p, target);
         float dYaw = Mth.wrapDegrees(want[0] + aimOffsetYaw - p.getYRot());
         float dPitch = want[1] + aimOffsetPitch - p.getXRot();
-        p.setYRot(p.getYRot() + dYaw * speed + noise(0.5f));
-        p.setXRot(Mth.clamp(p.getXRot() + dPitch * speed + noise(0.35f), -90f, 90f));
+        turn(p, dYaw, dPitch, speed);
         return Math.abs(dYaw) < 14f && Math.abs(dPitch) < 14f;
     }
 
@@ -424,8 +458,9 @@ public class MobFarmer {
         scheduleAttack();
         if (random.nextFloat() < 0.12f) nextAttackTick += 10 + random.nextInt(25); // ara sıra duraksa
         // vurduktan sonra bakış biraz aşağı/yana kaysın
-        idleYaw = p.getYRot() + noise(30f);
-        idlePitch = 8f + random.nextFloat() * 15f;
+        idleYaw = p.getYRot() + noise(15f);
+        idlePitch = 10f + random.nextFloat() * 12f;
+        nextIdleLookTick = tick + 20 + random.nextInt(30);
     }
 
     private float[] anglesTo(LocalPlayer p, Entity e) {
@@ -441,21 +476,24 @@ public class MobFarmer {
     // ---- Boşta: etrafa bak ----
     private void idleLook(LocalPlayer p) {
         if (tick >= nextIdleLookTick) {
-            if (random.nextFloat() < 0.2f) {
-                idleYaw = p.getYRot() + noise(160f);          // arkaya/yana göz at
-                idlePitch = -10f + random.nextFloat() * 45f;
-                idleSpeed = 0.15f + random.nextFloat() * 0.15f;
+            float r = random.nextFloat();
+            if (r < 0.35f) {
+                // olduğu yerde dur, bakışı çok az oynat
+                idleYaw = p.getYRot() + noise(6f);
+                idlePitch = Mth.clamp(p.getXRot() + noise(4f), 0f, 35f);
+                idleSpeed = 0.25f;
+            } else if (r < 0.9f) {
+                idleYaw = p.getYRot() + noise(55f);
+                idlePitch = 2f + random.nextFloat() * 30f;
+                idleSpeed = 0.35f + random.nextFloat() * 0.25f;
             } else {
-                idleYaw = p.getYRot() + noise(80f);
-                idlePitch = -5f + random.nextFloat() * 35f;
-                idleSpeed = 0.04f + random.nextFloat() * 0.1f;
+                idleYaw = p.getYRot() + noise(120f); // ara sıra yana/arkaya
+                idlePitch = 5f + random.nextFloat() * 20f;
+                idleSpeed = 0.5f;
             }
-            nextIdleLookTick = tick + 15 + random.nextInt(70);
+            nextIdleLookTick = tick + 30 + random.nextInt(90);
         }
-        float dYaw = Mth.wrapDegrees(idleYaw - p.getYRot());
-        float dPitch = idlePitch - p.getXRot();
-        p.setYRot(p.getYRot() + dYaw * idleSpeed + noise(0.25f));
-        p.setXRot(Mth.clamp(p.getXRot() + dPitch * idleSpeed + noise(0.2f), -90f, 90f));
+        turn(p, Mth.wrapDegrees(idleYaw - p.getYRot()), idlePitch - p.getXRot(), idleSpeed);
     }
 
     // ---- Shift ----
