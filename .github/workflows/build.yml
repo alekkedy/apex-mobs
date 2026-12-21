@@ -1,7 +1,9 @@
-# Her push'ta jar'ı derler. Actions sekmesinde son çalışmaya gir,
-# en alttaki "Apex-Mobs-jar" dosyasını indir (zip içinde jar var).
+# Her push'ta jar'ı derler ve Releases sayfasına koyar.
 name: build
 on: [push, workflow_dispatch]
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -19,3 +21,11 @@ jobs:
         with:
           name: Apex-Mobs-jar
           path: build/libs/*.jar
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" build/libs/*.jar \
+            --title "Apex Mobs 26.1.2 (build ${{ github.run_number }})" \
+            --notes "Jar dosyasını indirip Zalith'teki 26.1.2 Fabric profilinin mods klasörüne at. Fabric API ve Mod Menu de gerekli." \
+            --latest
