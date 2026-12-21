@@ -19,6 +19,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
@@ -184,9 +185,7 @@ public class MobFarmer {
         if (handleEating(mc, p, cfg)) return;
         if (!handleSword(mc, p, cfg)) return;
 
-        handleWalking(mc, p, cfg);
-        if (cfg.rotationMode == ApexMobsConfig.RotationMode.CLOCKWISE) clockwise(mc, p, cfg);
-        else nearest(mc, p, cfg);
+        behave(mc, p, cfg);
     }
 
     // ================= Oyuncu =================
@@ -297,82 +296,136 @@ public class MobFarmer {
         return true;
     }
 
-    // ================= Hedef seçimi =================
-    private boolean validTarget(LocalPlayer p, Entity e, ApexMobsConfig cfg) {
+    // ================= Savaş ve hareket =================
+    private static final double REACH = 3.0;
+    private static final double CHASE_RANGE = 7.0;
+    private static final long HIT_IGNORE_TICKS = 16;   // vurulan mob havaya uçarken takip etme
+
+    // Doğal davranış
+    private float idleYaw = 0, idlePitch = 10;
+    private long nextIdleLookTick = 0;
+    private float idleSpeed = 0.08f;
+    private long sneakUntil = 0, nextSneakTick = 0;
+    private boolean chasing = false;
+
+    private void behave(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
+        if (lockedTarget != null && !validTarget(p, lockedTarget, cfg, REACH)) lockedTarget = null;
+
+        List<Entity> nearby = new ArrayList<>();
+        List<Entity> reachable = new ArrayList<>();
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (!validTarget(p, e, cfg, CHASE_RANGE)) continue;
+            nearby.add(e);
+            if (inReach(p, e, REACH)) reachable.add(e);
+        }
+
+        handleSneak(mc, !nearby.isEmpty());
+
+        // Hiç mob yok: normal oyuncu gibi etrafa bak, ara sıra gezin
+        if (nearby.isEmpty()) {
+            chasing = false;
+            idleLook(p);
+            handleWalking(mc, p, cfg);
+            return;
+        }
+
+        // Mob var ama menzilde değil: yanına yürü
+        if (reachable.isEmpty()) {
+            Entity closest = closest(p, nearby);
+            aimAt(p, closest, 0.06f + random.nextFloat() * 0.06f);
+            if (!chase(mc, p, cfg, closest)) handleWalking(mc, p, cfg);
+            return;
+        }
+
+        if (chasing) { chasing = false; stopWalk(mc); }
+        handleWalking(mc, p, cfg);
+
+        if (cfg.rotationMode == ApexMobsConfig.RotationMode.CLOCKWISE) {
+            if (lockedTarget == null) {
+                // saat yönünde dön, önüne gelen mobu kilitle
+                p.setYRot(p.getYRot() + 1.6f + random.nextFloat() * 1.8f);
+                p.setXRot(p.getXRot() + (12f - p.getXRot()) * 0.08f + noise(0.4f));
+                for (Entity e : reachable) {
+                    float[] want = anglesTo(p, e);
+                    if (Math.abs(Mth.wrapDegrees(want[0] - p.getYRot())) < 25f) { lock(e); break; }
+                }
+                return;
+            }
+        } else {
+            Entity best = closest(p, reachable);
+            if (best != lockedTarget) lock(best);
+        }
+
+        float speed = cfg.rotationMode == ApexMobsConfig.RotationMode.CLOCKWISE
+                ? 0.16f + random.nextFloat() * 0.16f
+                : 0.28f + random.nextFloat() * 0.22f;
+        if (aimAt(p, lockedTarget, speed)) attack(mc, p, lockedTarget);
+    }
+
+    private void lock(Entity e) {
+        lockedTarget = e;
+        aimOffsetYaw = noise(7f);
+        aimOffsetPitch = noise(5f);
+    }
+
+    private Entity closest(LocalPlayer p, List<Entity> list) {
+        Entity best = null;
+        double bestD = Double.MAX_VALUE;
+        for (Entity e : list) {
+            double d = p.distanceToSqr(e);
+            if (d < bestD) { bestD = d; best = e; }
+        }
+        return best;
+    }
+
+    private boolean validTarget(LocalPlayer p, Entity e, ApexMobsConfig cfg, double range) {
         if (!(e instanceof LivingEntity le) || !le.isAlive()) return false;
         if (e.hasCustomName()) return false; // isimli moblar asla
         String id = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
         if (!cfg.enabledMobs.contains(id)) return false;
+        Long hit = hitEntities.get(e.getId());
+        if (hit != null && (tick - hit < HIT_IGNORE_TICKS || !e.onGround())) return false; // vurulup uçan mobu bırak
         if (cfg.skipAirborne && !e.onGround() && !e.isInWater()) return false;
-        if (!inReach(p, e)) return false;
+        if (!inReach(p, e, range)) return false;
+        if (anglesTo(p, e)[1] < -45f) return false; // çok yukarıdakine bakma
         return p.hasLineOfSight(e); // duvar arkası yok
     }
 
-    private boolean inReach(LocalPlayer p, Entity e) {
+    private boolean inReach(LocalPlayer p, Entity e, double range) {
         Vec3 eye = p.getEyePosition();
-        return eye.distanceToSqr(e.getBoundingBox().getCenter()) <= 3.0 * 3.0;
+        return eye.distanceToSqr(e.getBoundingBox().getCenter()) <= range * range;
     }
 
-    // ================= Dönüş: saat yönü =================
-    private void clockwise(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
-        if (lockedTarget != null && !validTarget(p, lockedTarget, cfg)) lockedTarget = null;
-
-        if (lockedTarget == null) {
-            // yavaşça saat yönünde dön, önüne gelen ilk mobu kilitle
-            p.setYRot(p.getYRot() + 2.0f + random.nextFloat() * 1.5f);
-            p.setXRot(p.getXRot() + (10f - p.getXRot()) * 0.1f);
-            for (Entity e : mc.level.entitiesForRendering()) {
-                if (!validTarget(p, e, cfg)) continue;
-                float[] want = anglesTo(p, e);
-                if (Math.abs(Mth.wrapDegrees(want[0] - p.getYRot())) < 25f) {
-                    lockedTarget = e;
-                    aimOffsetYaw = (random.nextFloat() - 0.5f) * 6f;
-                    aimOffsetPitch = (random.nextFloat() - 0.5f) * 4f;
-                    break;
-                }
-            }
-            return;
-        }
-
-        if (aimAt(p, lockedTarget, 0.18f + random.nextFloat() * 0.15f)) attack(mc, p, lockedTarget);
-    }
-
-    // ================= Dönüş: en yakın (dönmeden) =================
-    private void nearest(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
-        Entity best = null;
-        double bestD = Double.MAX_VALUE;
-        for (Entity e : mc.level.entitiesForRendering()) {
-            if (!validTarget(p, e, cfg)) continue;
-            double d = p.distanceToSqr(e);
-            if (d < bestD) { bestD = d; best = e; }
-        }
-        if (best == null) return;
-        if (best != lockedTarget) {
-            lockedTarget = best;
-            aimOffsetYaw = (random.nextFloat() - 0.5f) * 6f;
-            aimOffsetPitch = (random.nextFloat() - 0.5f) * 4f;
-        }
-        if (aimAt(p, best, 0.35f + random.nextFloat() * 0.2f)) attack(mc, p, best);
-    }
-
-    /** Bakışı hedefe doğru çevirir; yeterince bakıyorsa true. */
+    /** Bakışı hedefe doğru çevirir (biraz titrek); yeterince bakıyorsa true. */
     private boolean aimAt(LocalPlayer p, Entity target, float speed) {
         float[] want = anglesTo(p, target);
         float dYaw = Mth.wrapDegrees(want[0] + aimOffsetYaw - p.getYRot());
         float dPitch = want[1] + aimOffsetPitch - p.getXRot();
-        p.setYRot(p.getYRot() + dYaw * speed);
-        p.setXRot(Mth.clamp(p.getXRot() + dPitch * speed, -90f, 90f));
-        return Math.abs(dYaw) < 12f && Math.abs(dPitch) < 12f;
+        p.setYRot(p.getYRot() + dYaw * speed + noise(0.5f));
+        p.setXRot(Mth.clamp(p.getXRot() + dPitch * speed + noise(0.35f), -90f, 90f));
+        return Math.abs(dYaw) < 14f && Math.abs(dPitch) < 14f;
     }
 
     private void attack(Minecraft mc, LocalPlayer p, Entity target) {
         if (tick < nextAttackTick) return;
         if (p.getAttackStrengthScale(0.5f) < 1.0f) return;
+
+        if (random.nextFloat() < 0.07f) {
+            // ıska: havaya salla
+            p.swing(InteractionHand.MAIN_HAND);
+            nextAttackTick = tick + 6 + random.nextInt(14);
+            return;
+        }
         mc.gameMode.attack(p, target);
         p.swing(InteractionHand.MAIN_HAND);
         hits++;
         hitEntities.put(target.getId(), tick);
+        lockedTarget = null; // havaya uçan mobu takip etme
         scheduleAttack();
+        if (random.nextFloat() < 0.12f) nextAttackTick += 10 + random.nextInt(25); // ara sıra duraksa
+        // vurduktan sonra bakış biraz aşağı/yana kaysın
+        idleYaw = p.getYRot() + noise(30f);
+        idlePitch = 8f + random.nextFloat() * 15f;
     }
 
     private float[] anglesTo(LocalPlayer p, Entity e) {
@@ -383,6 +436,40 @@ public class MobFarmer {
         float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
         float pitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(dy, h)), -90f, 90f);
         return new float[]{yaw, pitch};
+    }
+
+    // ---- Boşta: etrafa bak ----
+    private void idleLook(LocalPlayer p) {
+        if (tick >= nextIdleLookTick) {
+            if (random.nextFloat() < 0.2f) {
+                idleYaw = p.getYRot() + noise(160f);          // arkaya/yana göz at
+                idlePitch = -10f + random.nextFloat() * 45f;
+                idleSpeed = 0.15f + random.nextFloat() * 0.15f;
+            } else {
+                idleYaw = p.getYRot() + noise(80f);
+                idlePitch = -5f + random.nextFloat() * 35f;
+                idleSpeed = 0.04f + random.nextFloat() * 0.1f;
+            }
+            nextIdleLookTick = tick + 15 + random.nextInt(70);
+        }
+        float dYaw = Mth.wrapDegrees(idleYaw - p.getYRot());
+        float dPitch = idlePitch - p.getXRot();
+        p.setYRot(p.getYRot() + dYaw * idleSpeed + noise(0.25f));
+        p.setXRot(Mth.clamp(p.getXRot() + dPitch * idleSpeed + noise(0.2f), -90f, 90f));
+    }
+
+    // ---- Shift ----
+    private void handleSneak(Minecraft mc, boolean fighting) {
+        if (tick < sneakUntil) { mc.options.keyShift.setDown(true); return; }
+        mc.options.keyShift.setDown(false);
+        if (tick < nextSneakTick) return;
+        float chance = fighting ? 0.6f : 0.25f;
+        if (random.nextFloat() < chance) sneakUntil = tick + 8 + random.nextInt(45);
+        nextSneakTick = tick + 60 + random.nextInt(160);
+    }
+
+    private float noise(float amount) {
+        return (random.nextFloat() - 0.5f) * 2f * amount;
     }
 
     // ================= Sayaç =================
@@ -414,6 +501,7 @@ public class MobFarmer {
     private void releaseKeys(Minecraft mc) {
         mc.options.keyUse.setDown(false);
         releaseMovement(mc);
+        mc.options.keyShift.setDown(false);
         walkTarget = null;
     }
 
@@ -425,57 +513,89 @@ public class MobFarmer {
     }
 
     // ================= Yürüme =================
-    private static final double[][] SPOTS = {
-            {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
-
     private void scheduleWalk() {
         double[] d = ApexMobsScreen.WALK_DELAYS;
         nextWalkTick = tick + Math.round((d[0] + random.nextDouble() * (d[1] - d[0])) * 20);
     }
 
+    /** Ara sıra boş bir noktaya gezin. */
     private void handleWalking(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
-        if (cfg.walkRadius <= 0 || anchor == null) { releaseMovement(mc); return; }
+        if (cfg.walkRadius <= 0 || anchor == null) { releaseMovement(mc); walkTarget = null; return; }
 
         if (walkTarget == null) {
             if (tick < nextWalkTick) return;
-            // ortaya, kenarlara ya da köşelere; ortaya biraz daha sık
-            double[] spot = random.nextFloat() < 0.3f ? SPOTS[0] : SPOTS[1 + random.nextInt(SPOTS.length - 1)];
             double r = cfg.walkRadius;
-            double jitter = 0.15;
-            walkTarget = new Vec3(
-                    anchor.x + spot[0] * r + (random.nextDouble() - 0.5) * jitter,
-                    anchor.y,
-                    anchor.z + spot[1] * r + (random.nextDouble() - 0.5) * jitter);
+            for (int tries = 0; tries < 8 && walkTarget == null; tries++) {
+                double ox = (random.nextInt(3) - 1) * r + noise(0.2f);
+                double oz = (random.nextInt(3) - 1) * r + noise(0.2f);
+                if (random.nextFloat() < 0.25f) { ox = noise(0.15f); oz = noise(0.15f); } // ortaya dön
+                Vec3 t = new Vec3(anchor.x + ox, p.getY(), anchor.z + oz);
+                if (pathFree(mc, p, t)) walkTarget = t;
+            }
             walkTicks = 0;
+            if (walkTarget == null) { scheduleWalk(); return; }
         }
-
-        double dx = walkTarget.x - p.getX();
-        double dz = walkTarget.z - p.getZ();
-        walkTicks++;
-        if (dx * dx + dz * dz < 0.15 * 0.15 || walkTicks > 50) {
-            releaseMovement(mc);
+        if (stepTowards(mc, p, walkTarget, 50)) {
             walkTarget = null;
             scheduleWalk();
-            return;
         }
+    }
 
-        // dünya yönünü oyuncunun bakışına göre ileri/geri/sol/sağ tuşlarına çevir
+    /** Menzil dışındaki moba yürü. Gidecek boş yol yoksa false. */
+    private boolean chase(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg, Entity mob) {
+        if (cfg.walkRadius <= 0 || anchor == null) return false;
+        double leash = cfg.walkRadius + 3.0; // başlangıçtan en fazla bu kadar uzaklaş
+        Vec3 mp = new Vec3(mob.getX(), p.getY(), mob.getZ());
+        Vec3 me = new Vec3(p.getX(), p.getY(), p.getZ());
+        Vec3 dir = mp.subtract(me);
+        double len = Math.sqrt(dir.x * dir.x + dir.z * dir.z);
+        if (len < 0.01) return false;
+        Vec3 goal = mp.subtract(dir.x / len * 2.0, 0, dir.z / len * 2.0); // moba 2 blok kala dur
+        double ax = goal.x - anchor.x, az = goal.z - anchor.z;
+        double ad = Math.sqrt(ax * ax + az * az);
+        if (ad > leash) goal = new Vec3(anchor.x + ax / ad * leash, goal.y, anchor.z + az / ad * leash);
+        if (!pathFree(mc, p, goal)) { if (chasing) stopWalk(mc); chasing = false; return false; }
+        chasing = true;
+        walkTarget = goal;
+        if (stepTowards(mc, p, goal, 60)) { walkTarget = null; scheduleWalk(); }
+        return true;
+    }
+
+    /** Hedef noktaya kadar duvara girmeden ve altında zemin olarak gidilebilir mi? */
+    private boolean pathFree(Minecraft mc, LocalPlayer p, Vec3 target) {
+        double dx = target.x - p.getX(), dz = target.z - p.getZ();
+        int steps = Math.max(2, (int) Math.ceil(Math.sqrt(dx * dx + dz * dz) / 0.3));
+        AABB box = p.getBoundingBox().deflate(0.02, 0, 0.02);
+        for (int i = 1; i <= steps; i++) {
+            double f = (double) i / steps;
+            AABB b = box.move(dx * f, 0, dz * f);
+            if (!mc.level.noCollision(p, b)) return false;                 // duvar/blok var
+            if (mc.level.noCollision(p, b.move(0, -0.6, 0))) return false;  // altı boş, düşer
+        }
+        return true;
+    }
+
+    /** Bir adım yürü; vardıysa ya da takıldıysa true. */
+    private boolean stepTowards(Minecraft mc, LocalPlayer p, Vec3 target, int maxTicks) {
+        double dx = target.x - p.getX();
+        double dz = target.z - p.getZ();
+        walkTicks++;
+        if (dx * dx + dz * dz < 0.2 * 0.2 || walkTicks > maxTicks || (walkTicks > 4 && p.horizontalCollision)) {
+            stopWalk(mc);
+            return true;
+        }
         double yaw = Math.toRadians(p.getYRot());
         double fwd = dx * -Math.sin(yaw) + dz * Math.cos(yaw);
         double left = dx * Math.cos(yaw) + dz * Math.sin(yaw);
-        mc.options.keyUp.setDown(fwd > 0.08);
-        mc.options.keyDown.setDown(fwd < -0.08);
-        mc.options.keyLeft.setDown(left > 0.08);
-        mc.options.keyRight.setDown(left < -0.08);
+        mc.options.keyUp.setDown(fwd > 0.1);
+        mc.options.keyDown.setDown(fwd < -0.1);
+        mc.options.keyLeft.setDown(left > 0.1);
+        mc.options.keyRight.setDown(left < -0.1);
+        return false;
     }
 
-    private void ping(Minecraft mc) {
-        if (ApexMobsConfig.get().sound) {
-            mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.2f, 0.6f));
-        }
-    }
-
-    private void msg(LocalPlayer p, Component c) {
-        Minecraft.getInstance().gui.getChat().addClientSystemMessage(c);
+    private void stopWalk(Minecraft mc) {
+        releaseMovement(mc);
+        walkTicks = 0;
     }
 }
