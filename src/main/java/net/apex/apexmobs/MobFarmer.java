@@ -898,6 +898,8 @@ public class MobFarmer {
                         if (icon.isEmpty()) continue;
                         String text = itemText(icon);
                         if (!text.contains("par") || !text.contains("teslim")) continue; // sipariş değil
+                        if (!cfg.orderOwner.isEmpty()
+                                && !text.contains(cfg.orderOwner.toLowerCase(java.util.Locale.ROOT) + " ")) continue; // başkasının siparişi
                         if (!haveForOrder(p, cfg, icon)) continue;
                         double price = 0;
                         var m = PRICE.matcher(text);

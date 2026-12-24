@@ -147,7 +147,7 @@ public class ApexMobsScreen extends Screen {
     private void initSell() {
         ApexMobsConfig c = ApexMobsConfig.get();
         cycle(width / 2 - 155, 24, 150, () -> "Otomatik satış: " + onOff(c.autoSell), () -> c.autoSell = !c.autoSell);
-        addRenderableWidget(Button.builder(Component.literal("Komut: /" + c.sellCommand), b -> {})
+        addRenderableWidget(Button.builder(Component.literal("Sipariş sahibi: " + (c.orderOwner.isEmpty() ? "Herkes" : c.orderOwner)), b -> {})
                 .bounds(width / 2 + 5, 24, 150, 20).build()).active = false;
 
         java.util.List<String> items = new java.util.ArrayList<>(ApexMobsConfig.SELL_CANDIDATES);
@@ -171,7 +171,9 @@ public class ApexMobsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("Hiçbirini satma"), b -> { c.sellItems.clear(); c.orderItems.clear(); goTo(2); })
                 .bounds(width / 2 - 155, by, 100, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Varsayılan"), b -> {
-            c.sellItems = new java.util.HashSet<>(ApexMobsConfig.DEFAULT_SELL); c.orderItems.clear(); goTo(2);
+            c.sellItems = new java.util.HashSet<>(ApexMobsConfig.DEFAULT_SELL);
+            c.sellItems.addAll(ApexMobsConfig.DEFAULT_ORDER);
+            c.orderItems = new java.util.HashSet<>(ApexMobsConfig.DEFAULT_ORDER); goTo(2);
         }).bounds(width / 2 - 50, by, 100, 20).build());
         addRenderableWidget(Button.builder(Component.literal("< Ayarlar"), b -> goTo(0))
                 .bounds(width / 2 + 55, by, 100, 20).build());

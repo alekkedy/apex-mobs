@@ -31,6 +31,8 @@ public class ApexMobsConfig {
             "iron_ingot", "redstone", "glowstone_dust", "sugar", "glass_bottle", "stick",
             "wither_skeleton_skull", "potion", "bow", "stone_sword", "golden_sword", "carrot", "potato");
 
+    public static final Set<String> DEFAULT_ORDER = Set.of("potion", "string");
+
     public static final Set<String> DEFAULT_SELL = Set.of("rotten_flesh", "bone", "arrow", "string", "gunpowder");
 
     public static final Set<String> DEFAULT_OFF = Set.of("spider", "cave_spider", "zombified_piglin", "enderman");
@@ -70,7 +72,9 @@ public class ApexMobsConfig {
 
     // Sipariş teslimi (/sipariş menüsü). Buradaki itemler önce siparişe teslim edilir, kalanı satılır.
     public String orderCommand = "sipariş";
-    public Set<String> orderItems = new HashSet<>();
+    public Set<String> orderItems = new HashSet<>(DEFAULT_ORDER);
+    public String orderOwner = "Alekkw";   // sadece bu oyuncunun siparişlerine teslim et (boş = herkes)
+    public int configVersion = 0;
     public int xpLevelTarget = 0;                // 0 = kapalı
     public int mobKillTarget = 0;                // 0 = kapalı
 
@@ -130,6 +134,14 @@ public class ApexMobsConfig {
         if (enabledMobs == null) resetMobs();
         if (sellItems == null) sellItems = new HashSet<>(DEFAULT_SELL);
         if (orderItems == null) orderItems = new HashSet<>();
+        if (orderOwner == null) orderOwner = "";
+        orderOwner = orderOwner.trim();
+        if (configVersion < 2) { // eski ayar dosyası: sipariş için sadece iksir + ip
+            orderItems = new HashSet<>(DEFAULT_ORDER);
+            sellItems.addAll(DEFAULT_ORDER);
+            if (orderOwner.isEmpty()) orderOwner = "Alekkw";
+            configVersion = 2;
+        }
         if (orderCommand == null || orderCommand.isBlank()) orderCommand = "sipariş";
         orderCommand = orderCommand.trim();
         if (orderCommand.startsWith("/")) orderCommand = orderCommand.substring(1);

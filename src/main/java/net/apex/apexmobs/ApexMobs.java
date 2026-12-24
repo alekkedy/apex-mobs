@@ -99,6 +99,16 @@ public class ApexMobs implements ClientModInitializer {
                             return 1;
                         }))
                         .then(ClientCommands.literal("siparis")
+                                .then(ClientCommands.literal("kisi")
+                                        .then(ClientCommands.argument("isim", StringArgumentType.word()).executes(ctx -> {
+                                            String n = StringArgumentType.getString(ctx, "isim");
+                                            ApexMobsConfig.get().orderOwner = n.equals("herkes") ? "" : n;
+                                            ApexMobsConfig.save();
+                                            ctx.getSource().sendFeedback(Component.literal(n.equals("herkes")
+                                                    ? "Herkesin siparişine teslim edilecek."
+                                                    : "Sadece " + n + " adlı oyuncunun siparişlerine teslim edilecek."));
+                                            return 1;
+                                        })))
                                 .then(ClientCommands.literal("ekle").executes(ctx -> orderHeld(true, ctx.getSource())))
                                 .then(ClientCommands.literal("sil").executes(ctx -> orderHeld(false, ctx.getSource()))))
                         .then(ClientCommands.literal("sat")
