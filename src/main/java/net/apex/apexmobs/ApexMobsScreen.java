@@ -20,6 +20,7 @@ public class ApexMobsScreen extends Screen {
     private static final int[] RADIUS = {0, 8, 16, 32};
     private static final int[] HEARTS = {0, 3, 5, 7};
     private static final int[] XP = {0, 10, 30, 50, 100};
+    private static final int[] SELL_EVERY = {0, 5, 10, 20, 30};
     private static final int[] MOBS = {0, 100, 250, 500, 1000, 2000};
 
     private final Screen parent;
@@ -146,9 +147,12 @@ public class ApexMobsScreen extends Screen {
     // ---------------- Satış sayfası ----------------
     private void initSell() {
         ApexMobsConfig c = ApexMobsConfig.get();
-        cycle(width / 2 - 155, 24, 150, () -> "Otomatik satış: " + onOff(c.autoSell), () -> c.autoSell = !c.autoSell);
-        addRenderableWidget(Button.builder(Component.literal("Sipariş sahibi: " + (c.orderOwner.isEmpty() ? "Herkes" : c.orderOwner)), b -> {})
-                .bounds(width / 2 + 5, 24, 150, 20).build()).active = false;
+        int tx = width / 2 - 214;
+        cycle(tx, 24, 140, () -> "Otomatik satış: " + onOff(c.autoSell), () -> c.autoSell = !c.autoSell);
+        cycle(tx + 144, 24, 140, () -> c.sellEveryMinutes == 0 ? "Zaman: envanter dolunca" : "Zaman: dolunca + " + c.sellEveryMinutes + " dk'da bir",
+                () -> c.sellEveryMinutes = next(SELL_EVERY, c.sellEveryMinutes));
+        addRenderableWidget(Button.builder(Component.literal("Sipariş: " + (c.orderOwner.isEmpty() ? "Herkes" : c.orderOwner)), b -> {})
+                .bounds(tx + 288, 24, 140, 20).build()).active = false;
 
         java.util.List<String> items = new java.util.ArrayList<>(ApexMobsConfig.SELL_CANDIDATES);
         for (String id : c.sellItems) if (!items.contains(id)) items.add(id);

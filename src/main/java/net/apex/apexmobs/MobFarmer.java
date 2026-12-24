@@ -95,6 +95,7 @@ public class MobFarmer {
         hitEntities.clear();
         lockedTarget = null;
         eating = false;
+        nextPeriodicSell = tick + ApexMobsConfig.get().sellEveryMinutes * 1200L;
         anchor = new Vec3(Math.floor(p.getX()) + 0.5, p.getY(), Math.floor(p.getZ()) + 0.5);
         walkTarget = null;
         scheduleWalk();
@@ -187,13 +188,15 @@ public class MobFarmer {
         if (cfg.mobKillTarget > 0 && kills >= cfg.mobKillTarget) {
             stop(mc, cfg.mobKillTarget + " mob öldürüldü, Apex Mobs durdu.", false); return;
         }
-        if (inventoryFull(p)) {
-            if (cfg.autoSell && tick >= sellCooldownUntil) {
+        boolean periodic = cfg.autoSell && cfg.sellEveryMinutes > 0 && tick >= nextPeriodicSell;
+        if (periodic) nextPeriodicSell = tick + cfg.sellEveryMinutes * 1200L + random.nextInt(1200); // +0-60 sn
+        if (inventoryFull(p) || periodic) {
+            if (cfg.autoSell && (tick >= sellCooldownUntil || periodic)) {
                 orderRounds = 0;
                 if (tick >= noOrderUntil && hasOrderable(p, cfg)) { startOrders(mc, p, cfg); return; }
                 if (hasSellable(p, cfg)) { startSelling(mc, p, cfg); return; }
             }
-            if (cfg.stopWhenInventoryFull) { stop(mc, "Envanter doldu, Apex Mobs durdu.", false); return; }
+            if (cfg.stopWhenInventoryFull && inventoryFull(p)) { stop(mc, "Envanter doldu, Apex Mobs durdu.", false); return; }
         }
 
         if (handleEating(mc, p, cfg)) return;
@@ -713,6 +716,7 @@ public class MobFarmer {
     private SellPhase sellPhase;
     private long sellPhaseStart = 0, nextSellAction = 0, sellCooldownUntil = 0;
     private int soldStacks = 0;
+    private long nextPeriodicSell = 0;
     private int totalSold = 0;
 
     public int getTotalSold() { return totalSold; }

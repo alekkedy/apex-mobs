@@ -68,6 +68,7 @@ public class ApexMobsConfig {
     // Otomatik satış (/sat menüsü)
     public boolean autoSell = false;
     public String sellCommand = "sat";
+    public int sellEveryMinutes = 0;      // 0 = sadece envanter dolunca, yoksa bu kadar dakikada bir de
     public Set<String> sellItems = new HashSet<>(DEFAULT_SELL);
 
     // Sipariş teslimi (/sipariş menüsü). Buradaki itemler önce siparişe teslim edilir, kalanı satılır.
