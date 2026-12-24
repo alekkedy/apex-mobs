@@ -904,9 +904,12 @@ public class MobFarmer {
                         String text = itemText(icon);
                         if (!text.contains("par") || !text.contains("teslim")) continue; // sipariş değil
                         String owner = orderOwnerOf(text);
-                        seen.append(owner == null ? "?" : owner).append('(').append(icon.getItem().getName().getString()).append(") ");
-                        if (!cfg.orderOwner.isEmpty() && (owner == null || !owner.equalsIgnoreCase(cfg.orderOwner))) continue; // başkasının
-                        if (!haveForOrder(p, cfg, icon)) continue;
+                        boolean mine = cfg.orderOwner.isEmpty() || (owner != null && owner.equalsIgnoreCase(cfg.orderOwner));
+                        boolean have = haveForOrder(p, cfg, icon);
+                        seen.append(owner == null ? "?" : owner).append(':')
+                                .append(BuiltInRegistries.ITEM.getKey(icon.getItem()).getPath())
+                                .append(mine && !have ? "(sende yok)" : "").append("  ");
+                        if (!mine || !have) continue;
                         double price = 0;
                         var m = PRICE.matcher(text);
                         if (m.find()) try { price = Double.parseDouble(m.group(1).replace(',', '.')); } catch (Exception ignored) {}
