@@ -724,7 +724,7 @@ public class MobFarmer {
     private boolean isSellable(ItemStack s, ApexMobsConfig cfg) {
         if (s.isEmpty()) return false;
         String id = BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
-        return cfg.sellItems.contains(id);
+        return cfg.sellItems.contains(id) && !cfg.orderItems.contains(id); // ★ olanlar sadece siparişe
     }
 
     private boolean hasSellable(LocalPlayer p, ApexMobsConfig cfg) {
@@ -807,7 +807,7 @@ public class MobFarmer {
         if (a.isEmpty() || b.isEmpty() || a.getItem() != b.getItem()) return false;
         var pa = a.get(DataComponents.POTION_CONTENTS);
         var pb = b.get(DataComponents.POTION_CONTENTS);
-        if (pa != null || pb != null) return java.util.Objects.equals(pa, pb);
+        if (pa != null || pb != null) return pa != null && pb != null && java.util.Objects.equals(pa.potion(), pb.potion());
         return true;
     }
 
@@ -895,6 +895,7 @@ public class MobFarmer {
                     // en yüksek fiyatlı, elimizde olan siparişi seç
                     int bestSlot = -1;
                     double bestPrice = -1;
+                    StringBuilder seen = new StringBuilder();
                     for (int i = 0; i < menu.slots.size(); i++) {
                         Slot slot = menu.slots.get(i);
                         if (slot.container instanceof Inventory) continue;
@@ -902,15 +903,21 @@ public class MobFarmer {
                         if (icon.isEmpty()) continue;
                         String text = itemText(icon);
                         if (!text.contains("par") || !text.contains("teslim")) continue; // sipariş değil
-                        if (!cfg.orderOwner.isEmpty()
-                                && !text.contains(cfg.orderOwner.toLowerCase(java.util.Locale.ROOT) + " ")) continue; // başkasının siparişi
+                        String owner = orderOwnerOf(text);
+                        seen.append(owner == null ? "?" : owner).append('(').append(icon.getItem().getName().getString()).append(") ");
+                        if (!cfg.orderOwner.isEmpty() && (owner == null || !owner.equalsIgnoreCase(cfg.orderOwner))) continue; // başkasının
                         if (!haveForOrder(p, cfg, icon)) continue;
                         double price = 0;
                         var m = PRICE.matcher(text);
                         if (m.find()) try { price = Double.parseDouble(m.group(1).replace(',', '.')); } catch (Exception ignored) {}
                         if (price > bestPrice) { bestPrice = price; bestSlot = i; }
                     }
-                    if (bestSlot < 0) { finishOrderRound(mc, p, cfg, false); return; }
+                    if (bestSlot < 0) {
+                        msg(p, Component.literal("Apex Mobs: uygun sipariş yok. Gördüklerim: "
+                                + (seen.length() == 0 ? "hiç sipariş" : seen.toString().trim())).withStyle(ChatFormatting.GRAY));
+                        finishOrderRound(mc, p, cfg, false);
+                        return;
+                    }
                     orderIcon = menu.slots.get(bestSlot).getItem().copy();
                     mc.gameMode.handleContainerInput(menu.containerId, bestSlot, 0, ContainerInput.PICKUP, p);
                     orderPhase = OrderPhase.WAIT_DELIVERY;
@@ -960,6 +967,15 @@ public class MobFarmer {
                 }
             }
         }
+    }
+
+    private static final java.util.regex.Pattern OWNER =
+            java.util.regex.Pattern.compile("([a-z0-9_]{2,16})\\s+adl");
+
+    /** "Alekkw adlı oyuncunun Siparişi" -> "alekkw" */
+    private static String orderOwnerOf(String lowerText) {
+        var m = OWNER.matcher(lowerText);
+        return m.find() ? m.group(1) : null;
     }
 
     private boolean haveForOrder(LocalPlayer p, ApexMobsConfig cfg, ItemStack icon) {

@@ -164,7 +164,7 @@ public class ApexMobsScreen extends Screen {
         for (int i = 0; i < max; i++) {
             String id = items.get(i);
             addRenderableWidget(Button.builder(itemLabel(id, c), b -> {
-                // satma -> sat -> önce sipariş, sonra sat -> satma
+                // satma -> sat -> sadece sipariş -> satma
                 if (c.orderItems.contains(id)) { c.orderItems.remove(id); c.sellItems.remove(id); }
                 else if (c.sellItems.contains(id)) c.orderItems.add(id);
                 else c.sellItems.add(id);
@@ -246,7 +246,7 @@ public class ApexMobsScreen extends Screen {
         super.extractRenderState(g, mouseX, mouseY, delta);
         String t = page == 0 ? "Apex Mobs — Ayarlar"
                 : page == 1 ? "Apex Mobs — Moblar (" + ApexMobsConfig.get().enabledMobs.size() + "/" + ApexMobsConfig.ALL_MOBS.size() + ")"
-                : "Satış: ✔ yeşil = sat   ★ sarı = önce siparişe ver, kalanı sat";
+                : "Satış: ✔ yeşil = sat   ★ sarı = sadece siparişe ver, satma";
         g.centeredText(font, t, width / 2, 10, 0xFFFFFFFF);
         if (page == 2) {
             g.centeredText(font, "Listede olmayan item: eline al, /apexmobs sat ekle veya /apexmobs siparis ekle", width / 2, height - 12, 0xFFAAAAAA);
