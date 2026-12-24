@@ -37,7 +37,7 @@ public class MobFarmer {
             Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE, Items.SPIDER_EYE,
             Items.PUFFERFISH, Items.SUSPICIOUS_STEW);
 
-    public enum State { OFF, RUNNING, PAUSED_PLAYER, WAITING, SELLING }
+    public enum State { OFF, RUNNING, PAUSED_PLAYER, WAITING, SELLING, ORDERING }
 
     private final Random random = new Random();
     private State state = State.OFF;
@@ -132,6 +132,7 @@ public class MobFarmer {
 
         // Satış sürüyorsa onu yürüt
         if (state == State.SELLING) { tickSelling(mc, p, cfg); return; }
+        if (state == State.ORDERING) { tickOrders(mc, p, cfg); return; }
 
         // Ekran açıksa ya da izleyicideysen bekle
         if (mc.screen != null || p.isSpectator()) {
@@ -187,7 +188,11 @@ public class MobFarmer {
             stop(mc, cfg.mobKillTarget + " mob öldürüldü, Apex Mobs durdu.", false); return;
         }
         if (inventoryFull(p)) {
-            if (cfg.autoSell && tick >= sellCooldownUntil && hasSellable(p, cfg)) { startSelling(mc, p, cfg); return; }
+            if (cfg.autoSell && tick >= sellCooldownUntil) {
+                orderRounds = 0;
+                if (tick >= noOrderUntil && hasOrderable(p, cfg)) { startOrders(mc, p, cfg); return; }
+                if (hasSellable(p, cfg)) { startSelling(mc, p, cfg); return; }
+            }
             if (cfg.stopWhenInventoryFull) { stop(mc, "Envanter doldu, Apex Mobs durdu.", false); return; }
         }
 
@@ -781,5 +786,182 @@ public class MobFarmer {
                 endSelling(mc, p, "Apex Mobs: " + soldStacks + " yığın satışa konuldu.");
             }
         }
+    }
+
+    // ================= Sipariş teslimi =================
+    private enum OrderPhase { WAIT_LIST, WAIT_DELIVERY, MOVING, CLOSING, AFTER_CLOSE }
+    private OrderPhase orderPhase;
+    private long orderPhaseStart = 0, nextOrderAction = 0, noOrderUntil = 0;
+    private int orderRounds = 0, deliveredStacks = 0;
+    private ItemStack orderIcon = ItemStack.EMPTY;
+
+    private static final java.util.regex.Pattern PRICE =
+            java.util.regex.Pattern.compile("\\$\\s*([0-9]+(?:[.,][0-9]+)?)\\s*adet");
+
+    /** Aynı tür item mi? (iksirlerde etkisi de aynı olmalı) */
+    private static boolean sameKind(ItemStack a, ItemStack b) {
+        if (a.isEmpty() || b.isEmpty() || a.getItem() != b.getItem()) return false;
+        var pa = a.get(DataComponents.POTION_CONTENTS);
+        var pb = b.get(DataComponents.POTION_CONTENTS);
+        if (pa != null || pb != null) return java.util.Objects.equals(pa, pb);
+        return true;
+    }
+
+    private boolean isOrderable(ItemStack s, ApexMobsConfig cfg) {
+        if (s.isEmpty()) return false;
+        return cfg.orderItems.contains(BuiltInRegistries.ITEM.getKey(s.getItem()).getPath());
+    }
+
+    private boolean hasOrderable(LocalPlayer p, ApexMobsConfig cfg) {
+        for (int i = 0; i < 36; i++) if (i != swordSlot && isOrderable(p.getInventory().getItem(i), cfg)) return true;
+        return false;
+    }
+
+    private static String title(Minecraft mc) {
+        return mc.screen == null ? "" : mc.screen.getTitle().getString().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String itemText(ItemStack s) {
+        StringBuilder b = new StringBuilder(s.getHoverName().getString()).append('\n');
+        var lore = s.get(DataComponents.LORE);
+        if (lore != null) for (Component c : lore.lines()) b.append(c.getString()).append('\n');
+        return b.toString().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private AbstractContainerMenu openMenu(Minecraft mc) {
+        if (mc.screen instanceof AbstractContainerScreen<?> cs && !(mc.screen instanceof InventoryScreen)) return cs.getMenu();
+        return null;
+    }
+
+    private void startOrders(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
+        releaseKeys(mc);
+        if (eating) { p.getInventory().setSelectedSlot(swordSlot); eating = false; }
+        lockedTarget = null;
+        state = State.ORDERING;
+        statusNote = "Siparişe teslim";
+        orderPhase = OrderPhase.WAIT_LIST;
+        orderPhaseStart = tick;
+        deliveredStacks = 0;
+        orderRounds++;
+        p.connection.sendCommand(cfg.orderCommand);
+    }
+
+    /** Sipariş turu bitti: başka teslim edilecek varsa yeni tur, yoksa satışa geç. */
+    private void finishOrderRound(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg, boolean foundOrder) {
+        if (mc.screen != null) mc.screen.onClose();
+        state = State.RUNNING;
+        statusNote = "";
+        if (!foundOrder) noOrderUntil = tick + 2400; // uygun sipariş yok: 2 dk sorma
+        if (foundOrder && deliveredStacks > 0 && orderRounds < 4 && hasOrderable(p, cfg)) {
+            nextSellAction = 0;
+            startOrders(mc, p, cfg);
+            return;
+        }
+        if (hasSellable(p, cfg)) { startSelling(mc, p, cfg); return; }
+        sellCooldownUntil = tick + 200;
+    }
+
+    private void tickOrders(Minecraft mc, LocalPlayer p, ApexMobsConfig cfg) {
+        AbstractContainerMenu menu = openMenu(mc);
+        String t = title(mc);
+
+        // Onay ekranı ne zaman gelirse gelsin: yeşile bas
+        if (menu != null && t.contains("onay")) {
+            if (tick < nextOrderAction) return;
+            for (int i = 0; i < menu.slots.size(); i++) {
+                Slot slot = menu.slots.get(i);
+                if (slot.container instanceof Inventory) continue;
+                String id = BuiltInRegistries.ITEM.getKey(slot.getItem().getItem()).getPath();
+                if (id.contains("lime") || id.contains("green")) {
+                    mc.gameMode.handleContainerInput(menu.containerId, i, 0, ContainerInput.PICKUP, p);
+                    nextOrderAction = tick + 10 + random.nextInt(10);
+                    orderPhase = OrderPhase.AFTER_CLOSE;
+                    orderPhaseStart = tick;
+                    return;
+                }
+            }
+            nextOrderAction = tick + 10;
+            return;
+        }
+
+        switch (orderPhase) {
+            case WAIT_LIST -> {
+                if (menu != null && t.contains("par") && !t.contains("teslim")) {
+                    if (tick - orderPhaseStart < 8 + random.nextInt(8)) return; // menüye bir bak
+                    // en yüksek fiyatlı, elimizde olan siparişi seç
+                    int bestSlot = -1;
+                    double bestPrice = -1;
+                    for (int i = 0; i < menu.slots.size(); i++) {
+                        Slot slot = menu.slots.get(i);
+                        if (slot.container instanceof Inventory) continue;
+                        ItemStack icon = slot.getItem();
+                        if (icon.isEmpty()) continue;
+                        String text = itemText(icon);
+                        if (!text.contains("par") || !text.contains("teslim")) continue; // sipariş değil
+                        if (!haveForOrder(p, cfg, icon)) continue;
+                        double price = 0;
+                        var m = PRICE.matcher(text);
+                        if (m.find()) try { price = Double.parseDouble(m.group(1).replace(',', '.')); } catch (Exception ignored) {}
+                        if (price > bestPrice) { bestPrice = price; bestSlot = i; }
+                    }
+                    if (bestSlot < 0) { finishOrderRound(mc, p, cfg, false); return; }
+                    orderIcon = menu.slots.get(bestSlot).getItem().copy();
+                    mc.gameMode.handleContainerInput(menu.containerId, bestSlot, 0, ContainerInput.PICKUP, p);
+                    orderPhase = OrderPhase.WAIT_DELIVERY;
+                    orderPhaseStart = tick;
+                } else if (tick - orderPhaseStart > 100) {
+                    msg(p, Component.literal("Apex Mobs: /" + cfg.orderCommand + " menüsü açılmadı.").withStyle(ChatFormatting.RED));
+                    finishOrderRound(mc, p, cfg, false);
+                }
+            }
+            case WAIT_DELIVERY -> {
+                if (menu != null && t.contains("teslim")) {
+                    orderPhase = OrderPhase.MOVING;
+                    nextOrderAction = tick + 5 + random.nextInt(8);
+                } else if (tick - orderPhaseStart > 60) {
+                    finishOrderRound(mc, p, cfg, false);
+                }
+            }
+            case MOVING -> {
+                if (menu == null) { finishOrderRound(mc, p, cfg, true); return; }
+                if (tick < nextOrderAction) return;
+                for (int i = 0; i < menu.slots.size(); i++) {
+                    Slot slot = menu.slots.get(i);
+                    if (!(slot.container instanceof Inventory)) continue;
+                    if (slot.getContainerSlot() == swordSlot) continue;
+                    ItemStack s = slot.getItem();
+                    if (!isOrderable(s, cfg) || !sameKind(s, orderIcon)) continue;
+                    mc.gameMode.handleContainerInput(menu.containerId, i, 0, ContainerInput.QUICK_MOVE, p);
+                    deliveredStacks++;
+                    nextOrderAction = tick + 2 + random.nextInt(5);
+                    return;
+                }
+                orderPhase = OrderPhase.CLOSING;
+                nextOrderAction = tick + 8 + random.nextInt(12);
+            }
+            case CLOSING -> {
+                if (tick < nextOrderAction) return;
+                if (mc.screen != null) mc.screen.onClose(); // ESC gibi kapat, teslim olur
+                orderPhase = OrderPhase.AFTER_CLOSE;
+                orderPhaseStart = tick;
+                nextOrderAction = tick + 6;
+            }
+            case AFTER_CLOSE -> {
+                // onay ekranı gelebilir (yukarıda), gelmezse turu bitir
+                if (tick - orderPhaseStart > 30) {
+                    msg(p, Component.literal("Apex Mobs: " + deliveredStacks + " yığın siparişe teslim edildi.").withStyle(ChatFormatting.AQUA));
+                    finishOrderRound(mc, p, cfg, true);
+                }
+            }
+        }
+    }
+
+    private boolean haveForOrder(LocalPlayer p, ApexMobsConfig cfg, ItemStack icon) {
+        for (int i = 0; i < 36; i++) {
+            if (i == swordSlot) continue;
+            ItemStack s = p.getInventory().getItem(i);
+            if (isOrderable(s, cfg) && sameKind(s, icon)) return true;
+        }
+        return false;
     }
 }

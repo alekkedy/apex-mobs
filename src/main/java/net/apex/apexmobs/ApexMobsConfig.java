@@ -29,7 +29,7 @@ public class ApexMobsConfig {
             "blaze_rod", "gold_nugget", "gold_ingot", "slime_ball", "magma_cream", "ghast_tear",
             "coal", "phantom_membrane", "prismarine_shard", "prismarine_crystals", "emerald",
             "iron_ingot", "redstone", "glowstone_dust", "sugar", "glass_bottle", "stick",
-            "wither_skeleton_skull", "bow", "stone_sword", "golden_sword", "carrot", "potato");
+            "wither_skeleton_skull", "potion", "bow", "stone_sword", "golden_sword", "carrot", "potato");
 
     public static final Set<String> DEFAULT_SELL = Set.of("rotten_flesh", "bone", "arrow", "string", "gunpowder");
 
@@ -67,6 +67,10 @@ public class ApexMobsConfig {
     public boolean autoSell = false;
     public String sellCommand = "sat";
     public Set<String> sellItems = new HashSet<>(DEFAULT_SELL);
+
+    // Sipariş teslimi (/sipariş menüsü). Buradaki itemler önce siparişe teslim edilir, kalanı satılır.
+    public String orderCommand = "sipariş";
+    public Set<String> orderItems = new HashSet<>();
     public int xpLevelTarget = 0;                // 0 = kapalı
     public int mobKillTarget = 0;                // 0 = kapalı
 
@@ -125,6 +129,10 @@ public class ApexMobsConfig {
         if (friends == null) friends = new ArrayList<>();
         if (enabledMobs == null) resetMobs();
         if (sellItems == null) sellItems = new HashSet<>(DEFAULT_SELL);
+        if (orderItems == null) orderItems = new HashSet<>();
+        if (orderCommand == null || orderCommand.isBlank()) orderCommand = "sipariş";
+        orderCommand = orderCommand.trim();
+        if (orderCommand.startsWith("/")) orderCommand = orderCommand.substring(1);
         if (sellCommand == null || sellCommand.isBlank()) sellCommand = "sat";
         sellCommand = sellCommand.trim();
         if (sellCommand.startsWith("/")) sellCommand = sellCommand.substring(1);

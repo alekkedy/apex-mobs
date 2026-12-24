@@ -151,7 +151,8 @@ public class ApexMobsScreen extends Screen {
                 .bounds(width / 2 + 5, 24, 150, 20).build()).active = false;
 
         java.util.List<String> items = new java.util.ArrayList<>(ApexMobsConfig.SELL_CANDIDATES);
-        for (String id : c.sellItems) if (!items.contains(id)) items.add(id); // /apexmobs sat ekle ile eklenenler
+        for (String id : c.sellItems) if (!items.contains(id)) items.add(id);
+        for (String id : c.orderItems) if (!items.contains(id)) items.add(id); // /apexmobs sat ekle ile eklenenler
         int cols = 4, w = 104, h = 16, gapY = 18, gapX = 4;
         int total = cols * w + (cols - 1) * gapX;
         int x0 = width / 2 - total / 2, y0 = 50;
@@ -159,15 +160,18 @@ public class ApexMobsScreen extends Screen {
         for (int i = 0; i < max; i++) {
             String id = items.get(i);
             addRenderableWidget(Button.builder(itemLabel(id, c), b -> {
-                if (!c.sellItems.remove(id)) c.sellItems.add(id);
+                // satma -> sat -> önce sipariş, sonra sat -> satma
+                if (c.orderItems.contains(id)) { c.orderItems.remove(id); c.sellItems.remove(id); }
+                else if (c.sellItems.contains(id)) c.orderItems.add(id);
+                else c.sellItems.add(id);
                 b.setMessage(itemLabel(id, c));
             }).bounds(x0 + (i % cols) * (w + gapX), y0 + (i / cols) * gapY, w, h).build());
         }
         int by = y0 + ((max + cols - 1) / cols) * gapY + 6;
-        addRenderableWidget(Button.builder(Component.literal("Hiçbirini satma"), b -> { c.sellItems.clear(); goTo(2); })
+        addRenderableWidget(Button.builder(Component.literal("Hiçbirini satma"), b -> { c.sellItems.clear(); c.orderItems.clear(); goTo(2); })
                 .bounds(width / 2 - 155, by, 100, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Varsayılan"), b -> {
-            c.sellItems = new java.util.HashSet<>(ApexMobsConfig.DEFAULT_SELL); goTo(2);
+            c.sellItems = new java.util.HashSet<>(ApexMobsConfig.DEFAULT_SELL); c.orderItems.clear(); goTo(2);
         }).bounds(width / 2 - 50, by, 100, 20).build());
         addRenderableWidget(Button.builder(Component.literal("< Ayarlar"), b -> goTo(0))
                 .bounds(width / 2 + 55, by, 100, 20).build());
@@ -181,6 +185,9 @@ public class ApexMobsScreen extends Screen {
                 name = new net.minecraft.world.item.ItemStack(it).getHoverName();
                 break;
             }
+        }
+        if (c.orderItems.contains(id)) {
+            return Component.literal("★ ").append(name.copy()).withStyle(net.minecraft.ChatFormatting.GOLD);
         }
         return mark(name, c.sellItems.contains(id));
     }
@@ -233,10 +240,10 @@ public class ApexMobsScreen extends Screen {
         super.extractRenderState(g, mouseX, mouseY, delta);
         String t = page == 0 ? "Apex Mobs — Ayarlar"
                 : page == 1 ? "Apex Mobs — Moblar (" + ApexMobsConfig.get().enabledMobs.size() + "/" + ApexMobsConfig.ALL_MOBS.size() + ")"
-                : "Apex Mobs — Satış (yeşil olanlar envanter dolunca satılır)";
+                : "Satış: ✔ yeşil = sat   ★ sarı = önce siparişe ver, kalanı sat";
         g.centeredText(font, t, width / 2, 10, 0xFFFFFFFF);
         if (page == 2) {
-            g.centeredText(font, "Listede olmayan item için: eline al, /apexmobs sat ekle yaz", width / 2, height - 12, 0xFFAAAAAA);
+            g.centeredText(font, "Listede olmayan item: eline al, /apexmobs sat ekle veya /apexmobs siparis ekle", width / 2, height - 12, 0xFFAAAAAA);
         }
         if (page == 0) {
             g.centeredText(font, "J: başlat/durdur   M: bu menü   /apexmobs ekle <isim>: oyuncu listesi",
